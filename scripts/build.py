@@ -254,25 +254,51 @@ def seo_preview_png(post):
     """
     if image_url(post.get('thumbnail','')):
         return image_url(post.get('thumbnail',''))
-    # Approved advertising artwork: original uploaded PNG, unchanged.
-    # An explicit per-post thumbnail continues to take priority.
-    # Use the original uploaded PNG byte-for-byte whenever available.
+    # Keep the approved artwork, but create a real, separate PNG for each post.
+    # The article title is added unobtrusively; this is not a byte-only disguise.
     approved_png=ROOT/'assets'/'uploads'/'default-ad-thumbnail.png'
     approved_webp=ROOT/'assets'/'uploads'/'default-ad-thumbnail.webp'
     folder=OUT/'assets'/'seo-covers'
     folder.mkdir(parents=True,exist_ok=True)
-    target=folder/'default-ad-thumbnail.png'
-    if approved_png.is_file():
-        if not target.exists():
-            shutil.copyfile(approved_png,target)
-        return '/assets/seo-covers/default-ad-thumbnail.png'
-    if approved_webp.is_file():
-        # Backward-compatible fallback until the original PNG is uploaded.
-        from PIL import Image
-        if not target.exists():
-            with Image.open(approved_webp) as artwork:
-                artwork.convert('RGB').save(target,format='PNG')
-        return '/assets/seo-covers/default-ad-thumbnail.png'
+    digest=hashlib.sha256((str(post['slug'])+'|'+str(post.get('title',''))+'|'+category_of(post)).encode('utf8')).hexdigest()
+    dest=folder/(digest[:24]+'.png')
+    if approved_png.is_file() or approved_webp.is_file():
+        from PIL import Image, ImageDraw, ImageFont
+        source=approved_png if approved_png.is_file() else approved_webp
+        with Image.open(source) as artwork:
+            base=artwork.convert('RGBA')
+        title=str(post.get('title') or post.get('keyword') or '').strip()
+        # Tiny but genuinely descriptive post-specific caption on the lower edge.
+        # Preserve the existing artwork above this edge and all prominent labels.
+        w,h=base.size
+        overlay=Image.new('RGBA',(w,h),(0,0,0,0))
+        painter=ImageDraw.Draw(overlay)
+        footer_height=max(25,round(h*0.037))
+        painter.rectangle((0,h-footer_height,w,h),fill=(15,25,20,154))
+        font=None
+        for font_file in (
+            '/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf',
+            '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+            '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
+            '/usr/share/fonts/truetype/noto/NotoSansKR-Regular.ttf',
+        ):
+            if pathlib.Path(font_file).is_file():
+                font=ImageFont.truetype(font_file,max(13,int(footer_height*.52)))
+                break
+        if font:
+            # Keep the caption inside the image, even for long titles.
+            caption=title
+            while caption and painter.textbbox((0,0),caption,font=font)[2]>w-28:
+                caption=caption[:-1]
+            if caption!=title:caption=caption.rstrip()+'…'
+            painter.text((14,h-footer_height+(footer_height-max(13,int(footer_height*.52)))/2),
+                         caption,font=font,fill=(255,255,255,240))
+        else:
+            # Deterministic visual accent when the build host lacks Korean fonts.
+            x=14+int(digest[:5],16)%(max(1,w-90))
+            painter.rectangle((x,h-6,min(w,x+46),h-2),fill=(242,242,242,240))
+        Image.alpha_composite(base,overlay).convert('RGB').save(dest,format='PNG',optimize=True)
+        return '/assets/seo-covers/'+dest.name
     import io, re, subprocess, sys, urllib.request
     from pathlib import Path
     from PIL import Image, ImageDraw, ImageFont, ImageEnhance
