@@ -1,0 +1,37 @@
+name: Daily Naver Search Advisor crawl request (partner API)
+
+on:
+  schedule:
+    # Daily 09:45 Asia/Seoul (UTC+9); independent from IndexNow
+    - cron: '45 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: naver-crawl-partner-daily
+  cancel-in-progress: false
+
+jobs:
+  submit-crawl-requests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NAVER_CRAWL_ACCESS_TOKEN: ${{ secrets.NAVER_CRAWL_ACCESS_TOKEN }}
+    steps:
+      - name: Checkout current posts
+        uses: actions/checkout@v4
+      - name: Request approved Naver crawl API URLs
+        run: python3 scripts/submit_naver_crawl.py
+      - name: Persist successful submissions
+        run: |
+          if git diff --quiet -- .github/naver-crawl-submitted.json; then
+            echo "No accepted crawl requests to save."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/naver-crawl-submitted.json
+          git commit -m "chore(naver-crawl): record accepted URL revisions [skip ci]"
+          git push
